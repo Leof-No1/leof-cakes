@@ -120,29 +120,32 @@ async function reloadProductsFromSupabase() {
   try {
     const { data, error } = await sb
       .from("sanpham")
-      .select("*")
-      .order("ngay_tao", { ascending: false });
+      .select("*");
 
-    if (!error && Array.isArray(data)) {
-      const mapped = data.map((sp) => ({
-        id: sp.ma_sp,
-        name: sp.ten_sp,
-        category: sp.loai || "Bánh ngọt",
-        ma_dm: sp.ma_dm || "DM01",
-        weight: sp.trong_luong || "",
-        price: Number(sp.gia) || 0,
-        salePrice: sp.gia_giam ? Number(sp.gia_giam) : null,
-        rating: 5,
-        reviews: 0,
-        tags: Array.isArray(sp.nhan_sp) ? sp.nhan_sp : [],
-        quick: Array.isArray(sp.nhan_sp) && sp.nhan_sp.includes("Mới") ? ["Mới nhất"] : ["Bán chạy nhất"],
-        image: sp.anh_sp || "./public/assets/placeholder.jpg",
-        description: sp.mo_ta_chi_tiet || "",
-        trang_thai: sp.trang_thai || "selling",
-      }));
-      products.length = 0;
-      products.push(...mapped);
+    if (error) {
+      console.error("Supabase lỗi đọc sanpham:", error.message, error.details);
+      return;
     }
+
+    const mapped = (data || []).map((sp) => ({
+      id: sp.ma_sp,
+      name: sp.ten_sp,
+      category: sp.loai || "Bánh ngọt",
+      ma_dm: sp.ma_dm || "DM01",
+      weight: sp.trong_luong || "",
+      price: Number(sp.gia) || 0,
+      salePrice: sp.gia_giam ? Number(sp.gia_giam) : null,
+      rating: 5,
+      reviews: 0,
+      tags: Array.isArray(sp.nhan_sp) ? sp.nhan_sp : [],
+      quick: Array.isArray(sp.nhan_sp) && sp.nhan_sp.includes("Mới") ? ["Mới nhất"] : ["Bán chạy nhất"],
+      image: sp.anh_sp || "./public/assets/placeholder.jpg",
+      description: sp.mo_ta_chi_tiet || "",
+      trang_thai: sp.trang_thai || "selling",
+    }));
+
+    products.length = 0;
+    products.push(...mapped);
   } catch (err) {
     console.error("Lỗi tải danh sách bánh:", err);
   }
