@@ -102,6 +102,7 @@ const state = {
   appliedVoucher: null,
   voucherInput: "",
   voucherFeedback: "",
+  allowAdminAccountView: false,
 };
 
 const app = document.querySelector("#app");
