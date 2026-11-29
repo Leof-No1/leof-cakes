@@ -237,6 +237,10 @@ function setRoute(route) {
     history.replaceState(null, "", "#account");
   }
 
+  if (targetRoute === "admin" && state.currentUser?.role === "admin") {
+  state.allowAdminAccountView = false;
+  }
+
   state.route = targetRoute;
   const activeRoute = state.route.startsWith("product/") ? "shop" : state.route;
   document.querySelectorAll(".main-nav a").forEach((link) => link.classList.toggle("active", link.dataset.route === activeRoute));
@@ -773,6 +777,7 @@ function renderAccount() {
         <button class="filter-button ${state.accountTab === "addresses" ? "active" : ""}" data-action="account-tab" data-tab="addresses">Sổ địa chỉ (${addresses.length})</button>
         <button class="filter-button ${state.accountTab === "password" ? "active" : ""}" data-action="account-tab" data-tab="password">Đổi mật khẩu</button>
         <a class="filter-button" href="#wishlist" style="text-decoration:none">Danh sách yêu thích (${state.wishlist.size})</a>
+        ${user.role === "admin" ? `<button class="filter-button" data-action="go-admin-panel">← Trang quản trị Admin</button>` : ""}
         <button class="filter-button" data-action="logout" style="color: var(--danger); margin-top: 12px">Đăng xuất</button>
       </aside>
 
@@ -1254,6 +1259,7 @@ function renderAdmin() {
           <strong>${user.name}</strong>
           <span>Quyền: Quản trị viên (Admin)</span>
         </div>
+        <button class="filter-button" data-action="go-admin-account">Quản lý tài khoản Admin</button>
         <button class="filter-button ${state.adminTab === "orders" ? "active" : ""}" data-action="admin-tab" data-tab="orders">Quản lý đơn hàng (${allOrders.length})</button>
         <button class="filter-button ${state.adminTab === "customers" ? "active" : ""}" data-action="admin-tab" data-tab="customers">Quản lý khách hàng (${allCustomers.length})</button>
         <button class="filter-button ${state.adminTab === "products" ? "active" : ""}" data-action="admin-tab" data-tab="products">Danh sách sản phẩm (${products.length})</button>
@@ -1903,7 +1909,13 @@ function render() {
   else if (state.route === "contact") app.innerHTML = renderContact();
   else if (state.route === "news") app.innerHTML = renderNews();
   else if (state.route === "auth") app.innerHTML = renderAuth();
-  else if (state.route === "account") app.innerHTML = renderAccount();
+  else if (state.route === "account") {
+  if (state.currentUser?.role === "admin" && !state.allowAdminAccountView) {
+      app.innerHTML = renderAdmin();
+    } else {
+      app.innerHTML = renderAccount();
+    }
+  }
   else if (state.route === "admin") app.innerHTML = renderAdmin();
   else if (state.route === "checkout") app.innerHTML = renderCheckout();
   else if (state.route === "checkout-complete") app.innerHTML = renderCheckoutComplete();
@@ -2026,6 +2038,17 @@ document.body.addEventListener("click", async (event) => {
     state.currentUser = null;
     localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
     location.hash = "home";
+  }
+
+  if (action === "go-admin-account") {
+  state.allowAdminAccountView = true;
+  state.accountTab = "profile";
+  location.hash = "account";
+  }
+
+  if (action === "go-admin-panel") {
+    state.allowAdminAccountView = false;
+    location.hash = "admin";
   }
 
   if (action === "reorder") {
