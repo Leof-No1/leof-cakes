@@ -32,16 +32,7 @@ function handleImgError(img) {
   img.src = IMAGE;
 }
 
-const products = [
-  { id: "croissantbophap", name: "Croissant Bơ Pháp", image: "./public/assets/croissantbophap.jpg", category: "Bánh mì & Viennoiserie", weight: "80g", price: 55000, rating: 5, reviews: 211, tags: ["Nổi bật"], quick: ["Bán chạy nhất"] },
-  { id: "MacaronHongCanhSen", name: "Bánh Macaron Hồng Cánh Sen", image: "./public/assets/MacaronHongCanhSen.jpg", category: "Bánh nhỏ & Pastry", weight: "30g/cái", price: 85000, rating: 5, reviews: 124, tags: ["Nổi bật", "Mới"], quick: ["Mới nhất"] },
-  { id: "OperaCakeCoDien", name: "Opera Cake Cổ Điển", image: "./public/assets/OperaCakeCoDien.jpg", category: "Bánh nguyên cái", weight: "500g (6-8 phần)", price: 320000, rating: 5, reviews: 89, tags: ["Nổi bật"], quick: ["Bán chạy nhất"] },
-  { id: "TartChanhLeoTuoi", name: "Tart Chanh Leo Tươi", image: "./public/assets/TartChanhLeoTuoi.jpg", category: "Tart & Quiche", weight: "150g", price: 145000, rating: 5, reviews: 67, tags: ["Theo mùa", "Nổi bật"], quick: ["Mới nhất"] },
-  { id: "Mousse", name: "Bánh mousse", image: "./public/assets/Mousse.jpg", category: "Bánh nguyên cái", weight: "700g", price: 275000, rating: 5, reviews: 56, tags: ["Theo mùa", "Mới"], quick: ["Đang giảm"] },
-  { id: "TiramisuMongNgotNhe", name: "Tiramisu Mọng Ngọt Nhẹ", image: "./public/assets/TiramisuMongNgotNhe.jpg", category: "Bánh nhỏ & Pastry", weight: "120g", price: 99000, rating: 5, reviews: 77, tags: ["Theo mùa"], quick: ["Đang giảm"] },
-  { id: "BanhMiBoToi", name: "Bánh Mì Bơ Tỏi", image: "./public/assets/BanhMiBoToi.jpg", category: "Bánh mì & Viennoiserie", weight: "180g", price: 69000, rating: 4, reviews: 43, tags: ["Mới"], quick: ["Mới nhất"] },
-  { id: "QuicheNamPhoMai", name: "Quiche Nấm Phô Mai", image: "./public/assets/QuicheNamPhoMai.jpg", category: "Tart & Quiche", weight: "180g", price: 125000, rating: 5, reviews: 34, tags: ["Theo mùa"], quick: ["Bán chạy nhất"] },
-];
+const products = [];
 
 const articles = [
   { id: "autumn", category: "Theo mùa", title: "Bộ sưu tập bánh Thu 2026 đã ra mắt", excerpt: "Khám phá hương vị mùa thu với những chiếc bánh hạt dẻ, việt quất và caramel muối tinh tế từ bộ sưu tập mới nhất.", body: "Bộ sưu tập Thu 2026 tập trung vào lớp kem nhẹ, phần đế giòn và vị ngọt thanh. Mỗi chiếc bánh được hoàn thiện thủ công để giữ cảm giác sang trọng nhưng gần gũi.", image: IMAGE },
@@ -119,14 +110,14 @@ const drawer = document.querySelector("#cartDrawer");
 // ==========================================
 // TẢI DANH SÁCH SẢN PHẨM TỪ SUPABASE
 // ==========================================
-async function reloadProductsFromSupabase(allowEmpty = false) {
+async function reloadProductsFromSupabase() {
   try {
     const { data, error } = await sb
       .from("sanpham")
       .select("*")
       .order("ngay_tao", { ascending: false });
 
-    if (!error && Array.isArray(data) && (data.length > 0 || allowEmpty)) {
+    if (!error && Array.isArray(data)) {
       const mapped = data.map((sp) => ({
         id: sp.ma_sp,
         name: sp.ten_sp,
@@ -974,7 +965,7 @@ async function handleSaveCake(e) {
 
   editingCakeId = null;
   showCakeForm = false;
-  await reloadProductsFromSupabase(true);
+  await reloadProductsFromSupabase();
   render();
 }
 
@@ -985,7 +976,7 @@ async function handleDeleteCake(id, name) {
     alert("Không thể xóa bánh này vì đã có trong lịch sử đơn hàng!");
     return;
   }
-  await reloadProductsFromSupabase(true);
+  await reloadProductsFromSupabase();
   alert("Đã xóa bánh thành công!");
   render();
 }
@@ -1046,7 +1037,8 @@ async function handleSaveVoucher(e) {
   const ngay_ket_thuc = endDateStr
     ? new Date(endDateStr + "T23:59:59").toISOString()
     : new Date(Date.now() + 30 * 86400000).toISOString();
-
+  const ds_ma_sp = Array.from(document.querySelectorAll('input[name="adminKmProducts"]:checked'))
+    .map((cb) => cb.value);
   const payload = {
     ma_code,
     ten_km,
@@ -1056,6 +1048,7 @@ async function handleSaveVoucher(e) {
     ngay_bat_dau,
     ngay_ket_thuc,
     so_luot_toi_da,
+    ds_ma_sp,
   };
 
   if (editingVoucherId) {
@@ -1097,16 +1090,29 @@ async function handleDeleteVoucher(ma_km, ma_code) {
   render();
 }
 
+function getEligibleSubtotal(km, fallbackSubtotal) {
+  const targetIds = Array.isArray(km?.ds_ma_sp) ? km.ds_ma_sp : [];
+  if (!targetIds.length) return fallbackSubtotal;
+  return cartItems()
+    .filter((item) => targetIds.includes(item.product.id))
+    .reduce((sum, item) => sum + item.product.price * item.qty, 0);
+}
+
 function getCheckoutDiscount(subtotal) {
   const km = state.appliedVoucher;
-  if (!km || subtotal < Number(km.don_toi_thieu || 0)) {
+  if (!km) return { discount: 0, finalTotal: subtotal };
+
+  const eligibleSubtotal = getEligibleSubtotal(km, subtotal);
+  if (eligibleSubtotal <= 0 || eligibleSubtotal < Number(km.don_toi_thieu || 0)) {
     return { discount: 0, finalTotal: subtotal };
   }
+
   const rawDiscount =
     km.loai_giam === "percent"
-      ? Math.round((subtotal * Number(km.gia_tri_giam)) / 100)
+      ? Math.round((eligibleSubtotal * Number(km.gia_tri_giam)) / 100)
       : Number(km.gia_tri_giam);
-  const discount = Math.min(subtotal, rawDiscount);
+
+  const discount = Math.min(eligibleSubtotal, rawDiscount);
   return { discount, finalTotal: subtotal - discount };
 }
 
@@ -1138,12 +1144,24 @@ async function applyCheckoutVoucher() {
   } else if (new Date(km.ngay_ket_thuc) < new Date() || Number(km.so_luot_da_dung) >= Number(km.so_luot_toi_da)) {
     state.appliedVoucher = null;
     state.voucherFeedback = `<span class="error">Mã khuyến mãi đã hết hạn hoặc hết lượt sử dụng.</span>`;
-  } else if (subtotal < Number(km.don_toi_thieu || 0)) {
-    state.appliedVoucher = null;
-    state.voucherFeedback = `<span class="error">Mã này chỉ áp dụng cho đơn từ ${formatPrice(Number(km.don_toi_thieu))}.</span>`;
   } else {
-    state.appliedVoucher = km;
-    state.voucherFeedback = `<span style="color:#49784f">Đã áp dụng mã <strong>${km.ma_code}</strong> (${km.ten_km}).</span>`;
+    const targetIds = Array.isArray(km.ds_ma_sp) ? km.ds_ma_sp : [];
+    const eligibleSubtotal = getEligibleSubtotal(km, subtotal);
+
+    if (targetIds.length > 0 && eligibleSubtotal === 0) {
+      const names = targetIds
+        .map((id) => products.find((p) => p.id === id)?.name)
+        .filter(Boolean)
+        .join(", ");
+      state.appliedVoucher = null;
+      state.voucherFeedback = `<span class="error">Mã này chỉ áp dụng cho: ${names || "sản phẩm chỉ định"}.</span>`;
+    } else if (eligibleSubtotal < Number(km.don_toi_thieu || 0)) {
+      state.appliedVoucher = null;
+      state.voucherFeedback = `<span class="error">Tổng tiền sản phẩm áp dụng phải đạt tối thiểu ${formatPrice(Number(km.don_toi_thieu))}.</span>`;
+    } else {
+      state.appliedVoucher = km;
+      state.voucherFeedback = `<span style="color:#49784f">Đã áp dụng mã <strong>${km.ma_code}</strong> (${km.ten_km}).</span>`;
+    }
   }
   render();
 }
@@ -1153,6 +1171,16 @@ function removeCheckoutVoucher() {
   state.voucherInput = "";
   state.voucherFeedback = "";
   render();
+}
+
+function revalidateAppliedVoucher() {
+  if (!state.appliedVoucher) return;
+  const subtotal = cartItems().reduce((sum, item) => sum + item.product.price * item.qty, 0);
+  const { discount } = getCheckoutDiscount(subtotal);
+  if (discount <= 0) {
+    state.appliedVoucher = null;
+    state.voucherFeedback = `<span class="error">Mã khuyến mãi đã được gỡ do giỏ hàng không còn đủ điều kiện.</span>`;
+  }
 }
 
 // ==========================================
@@ -1398,6 +1426,21 @@ function renderAdmin() {
                     <input type="date" id="adminKmEnd" class="field" required value="${toLocalDateInput(editVoucher?.ngay_ket_thuc || Date.now() + 30 * 86400000)}" />
                   </label>
                 </div>
+
+                <div>
+                  <span style="display:block;font-weight:600;margin-bottom:8px;">
+                    Sản phẩm áp dụng <small style="font-weight:400;color:var(--muted)">(Không chọn ô nào = Áp dụng cho tất cả bánh)</small>
+                  </span>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;max-height:170px;overflow-y:auto;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff;">
+                    ${products.map((p) => `
+                      <label style="display:flex;align-items:center;gap:8px;font-weight:400;font-size:14px;cursor:pointer;margin:0;">
+                        <input type="checkbox" name="adminKmProducts" value="${p.id}" style="width:16px;height:16px;"
+                          ${(editVoucher?.ds_ma_sp || []).includes(p.id) ? "checked" : ""} />
+                        <span>${p.name}</span>
+                      </label>
+                    `).join("")}
+                  </div>
+                </div>
                 <div style="display:flex;gap:10px;">
                   <button type="submit" class="primary">${editVoucher ? "Lưu thay đổi" : "Tạo khuyến mãi"}</button>
                   <button type="button" class="ghost" onclick="closeVoucherEditor()">Hủy</button>
@@ -1431,7 +1474,8 @@ function renderAdmin() {
                         <strong>${v.ten_km}</strong><br />
                         <small style="color:var(--muted)">
                           Từ: ${v.ngay_bat_dau ? new Date(v.ngay_bat_dau).toLocaleDateString("vi-VN") : "—"} · 
-                          Đến: ${new Date(v.ngay_ket_thuc).toLocaleDateString("vi-VN")}
+                          Đến: ${new Date(v.ngay_ket_thuc).toLocaleDateString("vi-VN")}<br />
+                          Phạm vi: <strong>${Array.isArray(v.ds_ma_sp) && v.ds_ma_sp.length ? `${v.ds_ma_sp.length} sản phẩm chỉ định` : "Tất cả sản phẩm"}</strong>
                         </small>
                       </td>
                       <td><strong>${v.loai_giam === "percent" ? `${v.gia_tri_giam}%` : formatPrice(Number(v.gia_tri_giam))}</strong></td>
@@ -1574,17 +1618,22 @@ async function finalizeOrder(orderData) {
   state.orders.unshift(orderData);
   state.lastOrderCode = orderData.orderCode;
   state.pendingBankOrder = null;
-  if (state.appliedVoucher) {
+
+  const subtotal = orderData.items.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const { discount } = getCheckoutDiscount(subtotal);
+
+  if (state.appliedVoucher && discount > 0) {
     const usedKm = state.appliedVoucher;
     await sb
       .from("khuyenmai")
       .update({ so_luot_da_dung: Number(usedKm.so_luot_da_dung || 0) + 1 })
       .eq("ma_km", usedKm.ma_km);
-    state.appliedVoucher = null;
-    state.voucherInput = "";
-    state.voucherFeedback = "";
     await reloadVouchersFromSupabase();
   }
+
+  state.appliedVoucher = null;
+  state.voucherInput = "";
+  state.voucherFeedback = "";
   state.cart.clear();
   state.accountTab = "orders";
   location.hash = "checkout-complete";
@@ -1876,6 +1925,7 @@ document.body.addEventListener("click", async (event) => {
   const action = target.dataset.action;
   const id = target.dataset.id;
 
+  
   if (action === "go-shop") location.hash = "shop";
   if (action === "go-account") {
     if (!state.currentUser) location.hash = "auth";
@@ -1896,9 +1946,16 @@ document.body.addEventListener("click", async (event) => {
   if (action === "cart-minus") {
     const next = (state.cart.get(id) || 0) - 1;
     next > 0 ? state.cart.set(id, next) : state.cart.delete(id);
+    revalidateAppliedVoucher();
     updateCartUI();
+    if (state.route === "checkout") render();
   }
-  if (action === "cart-remove") { state.cart.delete(id); updateCartUI(); }
+  if (action === "cart-remove") {
+    state.cart.delete(id);
+    revalidateAppliedVoucher();
+    updateCartUI();
+    if (state.route === "checkout") render();
+  }
   if (action === "detail-minus") { state.detailQty = Math.max(1, state.detailQty - 1); render(); }
   if (action === "detail-plus") { state.detailQty += 1; render(); }
   if (action === "detail-add-cart") {
