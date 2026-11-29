@@ -107,6 +107,12 @@ const state = {
 const app = document.querySelector("#app");
 const drawer = document.querySelector("#cartDrawer");
 
+function getEffectivePrice(product) {
+  return product.salePrice && product.salePrice < product.price
+    ? product.salePrice
+    : product.price;
+}
+
 // ==========================================
 // TẢI DANH SÁCH SẢN PHẨM TỪ SUPABASE
 // ==========================================
@@ -125,6 +131,7 @@ async function reloadProductsFromSupabase() {
         ma_dm: sp.ma_dm || "DM01",
         weight: sp.trong_luong || "",
         price: Number(sp.gia) || 0,
+        salePrice: sp.gia_giam ? Number(sp.gia_giam) : null,
         rating: 5,
         reviews: 0,
         tags: Array.isArray(sp.nhan_sp) ? sp.nhan_sp : [],
@@ -241,6 +248,7 @@ function productLabels(product) {
 function productCard(product) {
   const loved = state.wishlist.has(product.id);
   const stars = "★".repeat(product.rating || 5) + "☆".repeat(5 - (product.rating || 5));
+  const hasSale = product.salePrice && product.salePrice < product.price;
   return `
     <article class="product-card">
       <a class="product-image product-link" href="#product/${product.id}" aria-label="Xem chi tiết ${product.name}">
@@ -257,7 +265,10 @@ function productCard(product) {
           </button>
         </div>
         <div class="price-row">
-          <strong class="price">${formatPrice(product.price)}</strong>
+          ${hasSale
+            ? `<div><strong class="price">${formatPrice(product.salePrice)}</strong> <del style="color:var(--muted);font-size:13px">${formatPrice(product.price)}</del></div>`
+            : `<strong class="price">${formatPrice(product.price)}</strong>`
+          }
           <button class="bag-button" data-action="add-cart" data-id="${product.id}" aria-label="Thêm ${product.name} vào giỏ">
             <svg viewBox="0 0 24 24"><path d="M6 8h12l-1 12H7L6 8Z"></path><path d="M9 8a3 3 0 0 1 6 0"></path></svg>
           </button>
@@ -272,6 +283,8 @@ function renderProductDetail(id) {
   const loved = state.wishlist.has(product.id);
   const related = products.filter((item) => item.id !== product.id && item.category === product.category).concat(products.filter((item) => item.id !== product.id)).slice(0, 3);
   const sold = (product.reviews || 10) * 4 + 24;
+  const hasSale = product.salePrice && product.salePrice < product.price;
+  
   return `
     <section class="product-detail">
       <nav class="breadcrumbs" aria-label="Đường dẫn">
@@ -286,7 +299,10 @@ function renderProductDetail(id) {
           <h1>${product.name}</h1>
           <p class="detail-weight">${product.weight || ""}</p>
           <div class="detail-rating"><span class="stars">★★★★★</span><strong>4.8</strong><span>(${product.reviews || 0} đánh giá)</span><span>·</span><span>${sold} đã bán</span></div>
-          <div class="detail-price">${formatPrice(product.price)}</div>
+          <div class="detail-price">${hasSale
+                                    ? `${formatPrice(product.salePrice)} <del style="color:var(--muted);font-size:20px;font-weight:400;margin-left:8px">${formatPrice(product.price)}</del>`
+                                    : formatPrice(product.price)
+                                    }</div>
           <div class="flavor-box">
             <strong>Hương vị nổi bật</strong>
             <ul>
@@ -426,13 +442,17 @@ function renderHome() {
 function filteredProducts() {
   return products
     .filter((p) => state.category === "Tất cả" || p.category === state.category)
-    .filter((p) => state.quick === "Tất cả" || (p.quick || []).includes(state.quick) || (p.tags || []).includes(state.quick.replace("Mới nhất", "Mới")))
+    .filter((p) => {
+      if (state.quick === "Tất cả") return true;
+      if (state.quick === "Đang giảm") return Boolean(p.salePrice && p.salePrice < p.price);
+      return (p.quick || []).includes(state.quick) || (p.tags || []).includes(state.quick.replace("Mới nhất", "Mới"));
+    })
     .filter((p) => !state.search || p.name.toLowerCase().includes(state.search.toLowerCase()))
-    .filter((p) => !state.min || p.price >= Number(state.min))
-    .filter((p) => !state.max || p.price <= Number(state.max))
+    .filter((p) => !state.min || getEffectivePrice(p) >= Number(state.min))
+    .filter((p) => !state.max || getEffectivePrice(p) <= Number(state.max))
     .sort((a, b) => {
-      if (state.sort === "price-asc") return a.price - b.price;
-      if (state.sort === "price-desc") return b.price - a.price;
+      if (state.sort === "price-asc") return getEffectivePrice(a) - getEffectivePrice(b);
+      if (state.sort === "price-desc") return getEffectivePrice(b) - getEffectivePrice(a);
       if (state.sort === "name") return a.name.localeCompare(b.name, "vi");
       return 0;
     });
@@ -910,6 +930,8 @@ async function handleSaveCake(e) {
   const loai = document.getElementById("adminCakeCategory").value;
   const trong_luong = document.getElementById("adminCakeWeight").value.trim();
   const gia = Number(document.getElementById("adminCakePrice").value) || 0;
+  const rawSale = document.getElementById("adminCakeSalePrice")?.value.trim();
+  const gia_giam = rawSale ? Number(rawSale) : null;
   const mo_ta_chi_tiet = document.getElementById("adminCakeDesc").value.trim();
   const nhan_sp = document.getElementById("adminCakeTags").value
     .split(",")
@@ -918,6 +940,10 @@ async function handleSaveCake(e) {
 
   let anh_sp = document.getElementById("adminCakeImgUrl").value.trim() || "./public/assets/placeholder.jpg";
   const fileInput = document.getElementById("adminCakeImgFile");
+
+  if (gia_giam !== null && (gia_giam <= 0 || gia_giam >= gia)) {
+    return alert("Giá khuyến mãi phải lớn hơn 0 và nhỏ hơn đơn giá gốc!");
+  }
 
   if (fileInput && fileInput.files && fileInput.files[0]) {
     const file = fileInput.files[0];
@@ -945,6 +971,7 @@ async function handleSaveCake(e) {
     loai,
     trong_luong,
     gia,
+    gia_giam,
     nhan_sp,
     anh_sp,
     mo_ta_chi_tiet,
@@ -1095,7 +1122,7 @@ function getEligibleSubtotal(km, fallbackSubtotal) {
   if (!targetIds.length) return fallbackSubtotal;
   return cartItems()
     .filter((item) => targetIds.includes(item.product.id))
-    .reduce((sum, item) => sum + item.product.price * item.qty, 0);
+    .reduce((sum, item) => sum + getEffectivePrice(item.product) * item.qty, 0);
 }
 
 function getCheckoutDiscount(subtotal) {
@@ -1127,7 +1154,7 @@ async function applyCheckoutVoucher() {
     return;
   }
 
-  const subtotal = cartItems().reduce((sum, item) => sum + item.product.price * item.qty, 0);
+  const subtotal = cartItems().reduce((sum, item) => sum + getEffectivePrice(item.product) * item.qty, 0);
   const { data: km } = await sb
     .from("khuyenmai")
     .select("*")
@@ -1175,7 +1202,7 @@ function removeCheckoutVoucher() {
 
 function revalidateAppliedVoucher() {
   if (!state.appliedVoucher) return;
-  const subtotal = cartItems().reduce((sum, item) => sum + item.product.price * item.qty, 0);
+  const subtotal = cartItems().reduce((sum, item) => sum + getEffectivePrice(item.product) * item.qty, 0);
   const { discount } = getCheckoutDiscount(subtotal);
   if (discount <= 0) {
     state.appliedVoucher = null;
@@ -1533,8 +1560,16 @@ function renderAdmin() {
                   <label>Khối lượng
                     <input type="text" id="adminCakeWeight" class="field" placeholder="VD: 150g" value="${editItem ? editItem.weight : ""}" />
                   </label>
-                  <label>Đơn giá (VNĐ) *
+                  <label>Đơn giá gốc (VNĐ) *
                     <input type="number" id="adminCakePrice" class="field" required min="0" value="${editItem ? editItem.price : ""}" />
+                  </label>
+                </div>
+                <div class="two-col">
+                  <label>Giá khuyến mãi (VNĐ) <small style="font-weight:400;color:var(--muted)">(Để trống nếu không giảm)</small>
+                    <input type="number" id="adminCakeSalePrice" class="field" min="0" placeholder="VD: 120000" value="${editItem?.salePrice ? editItem.salePrice : ""}" />
+                  </label>
+                  <label>Nhãn hiển thị (cách nhau bằng dấu phẩy)
+                    <input type="text" id="adminCakeTags" class="field" placeholder="Nổi bật, Mới, Bán chạy nhất" value="${editItem ? (editItem.tags || []).join(", ") : ""}" />
                   </label>
                 </div>
                 <div class="two-col">
@@ -1545,9 +1580,6 @@ function renderAdmin() {
                     <input type="text" id="adminCakeImgUrl" class="field" value="${editItem ? editItem.image : "./public/assets/placeholder.jpg"}" />
                   </label>
                 </div>
-                <label>Nhãn hiển thị (cách nhau bằng dấu phẩy)
-                  <input type="text" id="adminCakeTags" class="field" placeholder="Nổi bật, Mới, Bán chạy nhất" value="${editItem ? (editItem.tags || []).join(", ") : ""}" />
-                </label>
                 <label>Mô tả chi tiết
                   <textarea id="adminCakeDesc" style="min-height:80px;">${editItem ? (editItem.description || "") : ""}</textarea>
                 </label>
@@ -1619,17 +1651,14 @@ async function finalizeOrder(orderData) {
   state.lastOrderCode = orderData.orderCode;
   state.pendingBankOrder = null;
 
-  const subtotal = orderData.items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const { discount } = getCheckoutDiscount(subtotal);
-
-  if (state.appliedVoucher && discount > 0) {
-    const usedKm = state.appliedVoucher;
-    await sb
-      .from("khuyenmai")
-      .update({ so_luot_da_dung: Number(usedKm.so_luot_da_dung || 0) + 1 })
-      .eq("ma_km", usedKm.ma_km);
-    await reloadVouchersFromSupabase();
-  }
+  if (state.appliedVoucher) {
+  const usedKm = state.appliedVoucher;
+  await sb
+    .from("khuyenmai")
+    .update({ so_luot_da_dung: Number(usedKm.so_luot_da_dung || 0) + 1 })
+    .eq("ma_km", usedKm.ma_km);
+  await reloadVouchersFromSupabase();
+}
 
   state.appliedVoucher = null;
   state.voucherInput = "";
@@ -1705,7 +1734,7 @@ function renderCheckout() {
   }
 
   const items = cartItems();
-  const subtotal = items.reduce((sum, item) => sum + item.product.price * item.qty, 0);
+  const subtotal = items.reduce((sum, item) => sum + getEffectivePrice(item.product) * item.qty, 0);
   const { discount, finalTotal } = getCheckoutDiscount(subtotal);
   return `
     <section class="checkout">
@@ -1742,7 +1771,7 @@ function renderCheckout() {
         </form>
         <aside class="order-summary">
           <h2>Đơn hàng của bạn</h2>
-          ${items.length ? items.map(({ product, qty }) => `<div class="summary-item"><img src="${productImage(product)}" onerror="handleImgError(this, '${product.id}')" alt="${product.name}" /><div><strong>${product.name}</strong><br />x${qty}</div><span>${formatPrice(product.price * qty)}</span></div>`).join("") : `<p>Giỏ hàng đang trống.</p>`}
+          ${items.length ? items.map(({ product, qty }) => `<div class="summary-item"><img src="${productImage(product)}" onerror="handleImgError(this, '${product.id}')" alt="${product.name}" /><div><strong>${product.name}</strong><br />x${qty}</div><span>${formatPrice(getEffectivePrice(product) * qty)}</span></div>`).join("") : `<p>Giỏ hàng đang trống.</p>`}
 
           <div style="margin: 16px 0; padding: 14px 0; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line);">
             <div style="display:flex; gap:8px;">
@@ -1834,7 +1863,7 @@ function updateCartUI() {
         <img src="${productImage(product)}" onerror="handleImgError(this, '${product.id}')" alt="${product.name}" />
         <div>
           <strong>${product.name}</strong><br />
-          <span class="price">${formatPrice(product.price)}</span>
+          <span class="price">${formatPrice(getEffectivePrice(product))}</span>
           <div class="qty">
             <button data-action="cart-minus" data-id="${product.id}">−</button>
             <span style="display:grid;place-items:center">${qty}</span>
@@ -1845,7 +1874,7 @@ function updateCartUI() {
       </div>
     `).join("");
   }
-  document.querySelector("#drawerSubtotal").textContent = formatPrice(items.reduce((sum, item) => sum + item.product.price * item.qty, 0));
+  document.querySelector("#drawerSubtotal").textContent = formatPrice(items.reduce((sum, item) => sum + getEffectivePrice(item.product) * item.qty, 0));
 }
 
 function render404() {
@@ -2060,7 +2089,7 @@ document.body.addEventListener("click", async (event) => {
       const items = cartItems().map(({ product, qty }) => ({
         id: product.id,
         name: product.name,
-        price: product.price,
+        price: getEffectivePrice(product),
         qty,
       }));
       const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
