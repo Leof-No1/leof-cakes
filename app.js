@@ -21,6 +21,8 @@ let showCakeForm = false;
 let vouchersList = [];
 let editingVoucherId = null;
 let showVoucherForm = false;
+let editingArticleId = null;
+let showArticleForm = false;
 
 function productImage(product) {
   return product?.image || `${ASSET_DIR}/${product.id}.jpg`;
@@ -198,6 +200,7 @@ async function syncFromDatabase() {
 
     await reloadProductsFromSupabase();
     await reloadVouchersFromSupabase();
+    await reloadArticlesFromSupabase();
     render();
   } catch (err) {
     console.error("Lỗi đồng bộ Supabase:", err);
@@ -605,7 +608,7 @@ function contactItem(icon, title, text) {
 function articleCard(article) {
   return `
     <article class="article-card">
-      <img src="${article.image}" alt="${article.title}" />
+      <img src="${article.image}" alt="${article.title}" onerror="handleImgError(this)"/>
       <div class="news-copy">
         <span class="tag">${article.category}</span>
         <h3>${article.title}</h3>
@@ -648,15 +651,21 @@ function renderNews() {
 
 function renderArticle(id) {
   const article = articles.find((item) => item.id === id) || articles[0];
+  if (!article) return render404();
+  const paragraphs = (article.body || "")
+    .split(/\n+/)
+    .filter(Boolean)
+    .map((p) => `<p style="font-size: 19px; line-height: 1.9">${p}</p>`)
+    .join("");
+
   return `
     <article class="wide-section">
-      <img src="${IMAGE}" alt="${article.title}" style="width: 100%; max-height: 420px; object-fit: cover; border-radius: 8px" />
+      <img src="${article.image || IMAGE}" onerror="handleImgError(this)" alt="${article.title}" style="width: 100%; max-height: 420px; object-fit: cover; border-radius: 8px" />
       <div style="max-width: 880px; margin: 42px auto 0">
         <span class="tag">${article.category}</span>
         <h1 style="font-family: var(--serif); font-size: 56px; font-weight: 500; margin: 12px 0">${article.title}</h1>
-        <p style="color: var(--muted)">Cập nhật 26/06/2026 · LEOF Cakes</p>
-        <p style="font-size: 19px; line-height: 1.9">${article.body}</p>
-        <p style="font-size: 19px; line-height: 1.9">Bạn có thể đặt trước hoặc ghé cửa hàng để được tư vấn hương vị phù hợp cho từng dịp.</p>
+        <p style="color: var(--muted)">Cập nhật ${article.createdAt || "26/06/2026"} · LEOF Cakes</p>
+        ${paragraphs || `<p style="font-size: 19px; line-height: 1.9">${article.excerpt}</p>`}
       </div>
     </article>
     ${footer()}
@@ -1035,6 +1044,31 @@ async function reloadVouchersFromSupabase() {
   }
 }
 
+async function reloadArticlesFromSupabase() {
+  try {
+    const { data, error } = await sb
+      .from("baiviet")
+      .select("*")
+      .order("ngay_dang", { ascending: false });
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const mapped = data.map((bv) => ({
+        id: bv.ma_bv,
+        category: bv.danh_muc || "Tin tức",
+        title: bv.tieu_de,
+        excerpt: bv.tom_tat || "",
+        body: bv.noi_dung || "",
+        image: bv.anh_bv || IMAGE,
+        createdAt: bv.ngay_dang ? new Date(bv.ngay_dang).toLocaleDateString("vi-VN") : "26/06/2026",
+      }));
+      articles.length = 0;
+      articles.push(...mapped);
+    }
+  } catch (err) {
+    console.error("Lỗi tải danh sách bài viết:", err);
+  }
+}
+
 function toLocalDateInput(dateInput) {
   const d = dateInput ? new Date(dateInput) : new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -1219,6 +1253,80 @@ function revalidateAppliedVoucher() {
   }
 }
 
+function openArticleEditor(id = null) {
+  editingArticleId = id;
+  showArticleForm = true;
+  render();
+}
+
+function closeArticleEditor() {
+  editingArticleId = null;
+  showArticleForm = false;
+  render();
+}
+
+async function handleSaveArticle(e) {
+  e.preventDefault();
+  const tieu_de = document.getElementById("adminArtTitle").value.trim();
+  const danh_muc = document.getElementById("adminArtCategory").value;
+  const tom_tat = document.getElementById("adminArtExcerpt").value.trim();
+  const noi_dung = document.getElementById("adminArtBody").value.trim();
+
+  let anh_bv = document.getElementById("adminArtImgUrl").value.trim() || "./public/assets/placeholder.jpg";
+  const fileInput = document.getElementById("adminArtImgFile");
+
+  if (fileInput && fileInput.files && fileInput.files[0]) {
+    const file = fileInput.files[0];
+    const ext = file.name.split(".").pop();
+    const path = `articles/${Date.now()}.${ext}`;
+    const { error: upErr } = await sb.storage.from("leof-images").upload(path, file, { upsert: true });
+    if (upErr) {
+      alert("Lỗi tải ảnh bài viết: " + upErr.message);
+      return;
+    }
+    const { data: pub } = sb.storage.from("leof-images").getPublicUrl(path);
+    if (pub?.publicUrl) anh_bv = pub.publicUrl;
+  }
+
+  const payload = {
+    tieu_de,
+    danh_muc,
+    tom_tat,
+    noi_dung,
+    anh_bv,
+    trang_thai: "published",
+  };
+
+  if (editingArticleId) {
+    const { error } = await sb.from("baiviet").update(payload).eq("ma_bv", editingArticleId);
+    if (error) return alert("Lỗi cập nhật bài viết: " + error.message);
+    alert("Đã cập nhật bài viết!");
+  } else {
+    const ma_bv = "BV_" + Date.now();
+    const { error } = await sb.from("baiviet").insert({
+      ma_bv,
+      ...payload,
+      ngay_dang: new Date().toISOString(),
+    });
+    if (error) return alert("Lỗi đăng bài mới: " + error.message);
+    alert("Đã đăng bài viết mới!");
+  }
+
+  editingArticleId = null;
+  showArticleForm = false;
+  await reloadArticlesFromSupabase();
+  render();
+}
+
+async function handleDeleteArticle(id, title) {
+  if (!confirm(`Bạn có chắc muốn xóa bài viết "${title}" không?`)) return;
+  const { error } = await sb.from("baiviet").delete().eq("ma_bv", id);
+  if (error) return alert("Lỗi xóa bài viết: " + error.message);
+  await reloadArticlesFromSupabase();
+  alert("Đã xóa bài viết thành công!");
+  render();
+}
+
 // ==========================================
 // TRANG QUẢN TRỊ ADMIN (#admin)
 // ==========================================
@@ -1246,6 +1354,7 @@ function renderAdmin() {
 
   const editItem = editingCakeId ? products.find((x) => x.id === editingCakeId) : null;
   const editVoucher = editingVoucherId ? vouchersList.find((v) => v.ma_km === editingVoucherId) : null;
+  const editArticle = editingArticleId ? articles.find((a) => a.id === editingArticleId) : null;
 
   return `
     <section class="page-hero">
@@ -1265,6 +1374,7 @@ function renderAdmin() {
         <button class="filter-button ${state.adminTab === "customers" ? "active" : ""}" data-action="admin-tab" data-tab="customers">Quản lý khách hàng (${allCustomers.length})</button>
         <button class="filter-button ${state.adminTab === "products" ? "active" : ""}" data-action="admin-tab" data-tab="products">Danh sách sản phẩm (${products.length})</button>
         <button class="filter-button ${state.adminTab === "vouchers" ? "active" : ""}" data-action="admin-tab" data-tab="vouchers">Quản lý khuyến mãi (${vouchersList.length})</button>
+        <button class="filter-button ${state.adminTab === "articles" ? "active" : ""}" data-action="admin-tab" data-tab="articles">Quản lý bài viết (${articles.length})</button>
         <button class="filter-button" data-action="logout" style="color: var(--danger); margin-top: 12px">Đăng xuất</button>
       </aside>
 
@@ -1538,8 +1648,88 @@ function renderAdmin() {
               </tbody>
             </table>
           </div>
+        
+          ` : state.adminTab === "articles" ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
+              <h2 style="font-family: var(--serif); font-size: 36px; margin: 0">Quản Lý Bài Viết & Tin Tức</h2>
+              <button type="button" class="primary" style="min-height:44px;padding:0 22px;" onclick="openArticleEditor(null)">
+                + Tạo bài viết mới
+              </button>
+            </div>
 
-        ` : `
+            ${showArticleForm ? `
+              <div class="account-card" style="margin-bottom:24px;background:var(--paper-2);">
+                <h3 style="font-family:var(--serif);font-size:24px;margin-top:0;">
+                  ${editArticle ? `Chỉnh sửa bài viết: ${editArticle.title}` : "Đăng bài viết / sự kiện mới"}
+                </h3>
+                <form class="form-grid" onsubmit="handleSaveArticle(event)">
+                  <div class="two-col">
+                    <label>Tiêu đề bài viết *
+                      <input type="text" id="adminArtTitle" class="field" required placeholder="VD: Ra mắt bộ sưu tập bánh Giáng Sinh" value="${editArticle ? editArticle.title : ""}" />
+                    </label>
+                    <label>Chuyên mục *
+                      <select id="adminArtCategory" class="field">
+                        ${["Khuyến mãi", "Voucher", "Sự kiện", "Bảo quản bánh", "Theo mùa"].map((cat) => `
+                          <option value="${cat}" ${editArticle?.category === cat ? "selected" : ""}>${cat}</option>
+                        `).join("")}
+                      </select>
+                    </label>
+                  </div>
+                  <div class="two-col">
+                    <label>Tải ảnh bìa từ máy tính
+                      <input type="file" id="adminArtImgFile" accept="image/*" class="field" style="padding:12px;" />
+                    </label>
+                    <label>Hoặc đường dẫn ảnh bìa
+                      <input type="text" id="adminArtImgUrl" class="field" value="${editArticle ? editArticle.image : "./public/assets/placeholder.jpg"}" />
+                    </label>
+                  </div>
+                  <label>Tóm tắt ngắn (hiện ở thẻ bài viết) *
+                    <textarea id="adminArtExcerpt" required style="min-height:70px;" placeholder="Mô tả ngắn gọn nội dung chính...">${editArticle ? (editArticle.excerpt || "") : ""}</textarea>
+                  </label>
+                  <label>Nội dung chi tiết bài viết *
+                    <textarea id="adminArtBody" required style="min-height:160px;" placeholder="Nhập nội dung đầy đủ của bài viết (xuống dòng để tách đoạn)...">${editArticle ? (editArticle.body || "") : ""}</textarea>
+                  </label>
+                  <div style="display:flex;gap:10px;">
+                    <button type="submit" class="primary">${editArticle ? "Lưu thay đổi" : "Đăng bài viết"}</button>
+                    <button type="button" class="ghost" onclick="closeArticleEditor()">Hủy</button>
+                  </div>
+                </form>
+              </div>
+            ` : ""}
+
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>Tiêu đề</th>
+                    <th>Chuyên mục</th>
+                    <th>Ngày đăng</th>
+                    <th>Tóm tắt</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${!articles.length ? `
+                    <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px;">Chưa có bài viết nào.</td></tr>
+                  ` : articles.map((a) => `
+                    <tr>
+                      <td><strong>${a.title}</strong></td>
+                      <td><span class="tag">${a.category}</span></td>
+                      <td>${a.createdAt || "26/06/2026"}</td>
+                      <td style="max-width:300px;color:var(--muted);font-size:14px;">${a.excerpt}</td>
+                      <td>
+                        <div style="display:flex;gap:8px;">
+                          <button type="button" class="btn-keep-outline" onclick="openArticleEditor('${a.id}')">Sửa</button>
+                          <button type="button" class="btn-danger-outline" onclick="handleDeleteArticle('${a.id}', '${a.title.replace(/'/g, "\\'")}')">Xóa</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          
+          ` : `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
             <h2 style="font-family: var(--serif); font-size: 36px; margin: 0">Danh Mục Bánh Hiện Có</h2>
             <button type="button" class="primary" style="min-height:44px;padding:0 22px;" onclick="openCakeEditor(null)">
