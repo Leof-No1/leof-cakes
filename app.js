@@ -28,9 +28,8 @@ function productImage(product) {
   return product?.image || `${ASSET_DIR}/${product.id}.jpg`;
 }
 
-// Tự động thử lần lượt: .jpg -> .jpeg -> .png -> placeholder.jpg
 function handleImgError(img) {
-  img.onerror = null; // Ngắt ngay lập tức để không bao giờ lặp lại gây nhấp nháy
+  img.onerror = null; 
   img.src = IMAGE;
 }
 
@@ -121,16 +120,21 @@ function getEffectivePrice(product) {
 // ==========================================
 async function reloadProductsFromSupabase() {
   try {
-    const { data, error } = await sb
-      .from("sanpham")
-      .select("*");
+    const [spRes, tkRes] = await Promise.all([
+      sb.from("sanpham").select("*"),
+      sb.from("tonkho").select("ma_sp, so_luong_ton"),
+    ]);
 
-    if (error) {
-      console.error("Supabase lỗi đọc sanpham:", error.message, error.details);
+    if (spRes.error) {
+      console.error("Supabase lỗi đọc sanpham:", spRes.error.message);
       return;
     }
 
-    const mapped = (data || []).map((sp) => ({
+    const stockMap = new Map(
+      (tkRes.data || []).map((row) => [row.ma_sp, Number(row.so_luong_ton ?? 0)])
+    );
+
+    const mapped = (spRes.data || []).map((sp) => ({
       id: sp.ma_sp,
       name: sp.ten_sp,
       category: sp.loai || "Bánh ngọt",
@@ -138,6 +142,7 @@ async function reloadProductsFromSupabase() {
       weight: sp.trong_luong || "",
       price: Number(sp.gia) || 0,
       salePrice: sp.gia_giam ? Number(sp.gia_giam) : null,
+      stock: stockMap.has(sp.ma_sp) ? stockMap.get(sp.ma_sp) : 30,
       rating: 5,
       reviews: 0,
       tags: Array.isArray(sp.nhan_sp) ? sp.nhan_sp : [],
@@ -260,15 +265,20 @@ function productCard(product) {
   const loved = state.wishlist.has(product.id);
   const stars = "★".repeat(product.rating || 5) + "☆".repeat(5 - (product.rating || 5));
   const hasSale = product.salePrice && product.salePrice < product.price;
+  const isOut = Number(product.stock ?? 0) <= 0;
+
   return `
-    <article class="product-card">
+    <article class="product-card" style="${isOut ? "opacity:0.75;" : ""}">
       <a class="product-image product-link" href="#product/${product.id}" aria-label="Xem chi tiết ${product.name}">
         <img src="${productImage(product)}" onerror="handleImgError(this, '${product.id}')" alt="${product.name}" />
-        <div class="labels">${productLabels(product)}</div>
+        <div class="labels">
+          ${isOut ? `<span class="label" style="background:#8b3a3a;color:#fff;">Hết hàng</span>` : ""}
+          ${productLabels(product)}
+        </div>
       </a>
       <div class="product-body">
         <h3><a class="product-title-link" href="#product/${product.id}">${product.name}</a></h3>
-        <div class="weight">${product.weight || ""}</div>
+        <div class="weight">${product.weight || ""} · <span style="color:${isOut ? "var(--danger)" : "var(--muted)"}">${isOut ? "Hết hàng" : `Còn ${product.stock} bánh`}</span></div>
         <div class="rating-row">
           <span class="stars">${stars} <span class="muted">(${product.reviews || 0})</span></span>
           <button class="heart ${loved ? "active" : ""}" data-action="toggle-wish" data-id="${product.id}" aria-label="Yêu thích ${product.name}">
@@ -280,7 +290,7 @@ function productCard(product) {
             ? `<div><strong class="price">${formatPrice(product.salePrice)}</strong> <del style="color:var(--muted);font-size:13px">${formatPrice(product.price)}</del></div>`
             : `<strong class="price">${formatPrice(product.price)}</strong>`
           }
-          <button class="bag-button" data-action="add-cart" data-id="${product.id}" aria-label="Thêm ${product.name} vào giỏ">
+          <button class="bag-button" data-action="add-cart" data-id="${product.id}" ${isOut ? "disabled style='opacity:0.4;cursor:not-allowed;'" : ""} aria-label="Thêm ${product.name} vào giỏ">
             <svg viewBox="0 0 24 24"><path d="M6 8h12l-1 12H7L6 8Z"></path><path d="M9 8a3 3 0 0 1 6 0"></path></svg>
           </button>
         </div>
@@ -295,6 +305,7 @@ function renderProductDetail(id) {
   const related = products.filter((item) => item.id !== product.id && item.category === product.category).concat(products.filter((item) => item.id !== product.id)).slice(0, 3);
   const sold = (product.reviews || 10) * 4 + 24;
   const hasSale = product.salePrice && product.salePrice < product.price;
+  const isOut = Number(product.stock ?? 0) <= 0;
   
   return `
     <section class="product-detail">
@@ -308,7 +319,7 @@ function renderProductDetail(id) {
         <div class="detail-info">
           <div class="detail-tags">${(product.tags || []).map((tag) => `<span class="detail-tag">${tag === "Nổi bật" ? "✦ " : "✨ "}${tag}</span>`).join("")}</div>
           <h1>${product.name}</h1>
-          <p class="detail-weight">${product.weight || ""}</p>
+          <p class="detail-weight">${product.weight || ""} · <strong>${isOut ? "Tạm hết hàng" : `Còn lại: ${product.stock} sản phẩm`}</strong></p>
           <div class="detail-rating"><span class="stars">★★★★★</span><strong>4.8</strong><span>(${product.reviews || 0} đánh giá)</span><span>·</span><span>${sold} đã bán</span></div>
           <div class="detail-price">${hasSale
                                     ? `${formatPrice(product.salePrice)} <del style="color:var(--muted);font-size:20px;font-weight:400;margin-left:8px">${formatPrice(product.price)}</del>`
@@ -331,7 +342,7 @@ function renderProductDetail(id) {
             </div>
           </div>
           <div class="detail-actions">
-            <button class="primary detail-add" data-action="detail-add-cart" data-id="${product.id}">
+            <button class="primary detail-add" data-action="detail-add-cart" data-id="${product.id}" ${isOut ? "disabled" : ""}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8Z"></path><path d="M9 8a3 3 0 0 1 6 0"></path></svg>
               Thêm vào giỏ
             </button>
@@ -339,7 +350,7 @@ function renderProductDetail(id) {
               <svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z"></path></svg>
             </button>
           </div>
-          <button class="outline-button full" data-action="detail-buy-now" data-id="${product.id}">Mua ngay</button>
+          <button class="outline-button full" data-action="detail-buy-now" data-id="${product.id}" ${isOut ? "disabled" : ""}>Mua ngay</button>
           <div class="detail-copy">
             <h2>Mô tả</h2>
             <p>${product.description || `${product.name} được làm thủ công với nguyên liệu tuyển chọn, giữ vị ngọt thanh và hương thơm đặc trưng cho từng dịp thưởng thức.`}</p>
@@ -996,15 +1007,18 @@ async function handleSaveCake(e) {
     trang_thai: "selling",
   };
 
+  const so_luong_ton = Math.max(0, Number(document.getElementById("adminCakeStock")?.value) || 0);
+
   if (editingCakeId) {
     const { error } = await sb.from("sanpham").update(payload).eq("ma_sp", editingCakeId);
     if (error) return alert("Lỗi cập nhật: " + error.message);
+    await sb.from("tonkho").upsert({ ma_kho: "KHO01", ma_sp: editingCakeId, so_luong_ton });
     alert("Đã cập nhật thông tin bánh!");
   } else {
     const ma_sp = "SP_" + Date.now();
     const { error } = await sb.from("sanpham").insert({ ma_sp, ...payload });
     if (error) return alert("Lỗi thêm bánh: " + error.message);
-    await sb.from("tonkho").insert({ ma_kho: "KHO01", ma_sp, so_luong_ton: 30 });
+    await sb.from("tonkho").upsert({ ma_kho: "KHO01", ma_sp, so_luong_ton });
     alert("Đã thêm bánh mới!");
   }
 
@@ -1760,6 +1774,9 @@ function renderAdmin() {
                   <label>Khối lượng
                     <input type="text" id="adminCakeWeight" class="field" placeholder="VD: 150g" value="${editItem ? editItem.weight : ""}" />
                   </label>
+                  <label>Số lượng tồn kho *
+                    <input type="number" id="adminCakeStock" class="field" required min="0" value="${editItem ? (editItem.stock ?? 30) : 30}" />
+                  </label>
                   <label>Đơn giá gốc (VNĐ) *
                     <input type="number" id="adminCakePrice" class="field" required min="0" value="${editItem ? editItem.price : ""}" />
                   </label>
@@ -1798,6 +1815,7 @@ function renderAdmin() {
                   <th>Tên bánh</th>
                   <th>Danh mục</th>
                   <th>Khối lượng</th>
+                  <th>Tồn kho</th>
                   <th>Đơn giá</th>
                   <th>Nhãn</th>
                   <th>Thao tác</th>
@@ -1809,6 +1827,7 @@ function renderAdmin() {
                     <td><strong>${p.name}</strong></td>
                     <td>${p.category}</td>
                     <td>${p.weight || ""}</td>
+                    <td><strong>${p.stock ?? 0}</strong></td>
                     <td>${formatPrice(p.price)}</td>
                     <td>${(p.tags || []).join(", ")}</td>
                     <td>
@@ -1827,6 +1846,21 @@ function renderAdmin() {
     </section>
     ${footer()}
   `;
+}
+
+async function restoreOrderStock(order) {
+  if (!order || !Array.isArray(order.items)) return;
+  await reloadProductsFromSupabase();
+  for (const item of order.items) {
+    const prod = products.find((p) => p.id === item.id);
+    if (prod) {
+      const nextStock = Number(prod.stock ?? 0) + Number(item.qty);
+      await sb
+        .from("tonkho")
+        .upsert({ ma_kho: "KHO01", ma_sp: item.id, so_luong_ton: nextStock });
+    }
+  }
+  await reloadProductsFromSupabase();
 }
 
 // ==========================================
@@ -1852,13 +1886,23 @@ async function finalizeOrder(orderData) {
   state.pendingBankOrder = null;
 
   if (state.appliedVoucher) {
-  const usedKm = state.appliedVoucher;
-  await sb
-    .from("khuyenmai")
-    .update({ so_luot_da_dung: Number(usedKm.so_luot_da_dung || 0) + 1 })
-    .eq("ma_km", usedKm.ma_km);
-  await reloadVouchersFromSupabase();
-}
+    const usedKm = state.appliedVoucher;
+    await sb
+      .from("khuyenmai")
+      .update({ so_luot_da_dung: Number(usedKm.so_luot_da_dung || 0) + 1 })
+      .eq("ma_km", usedKm.ma_km);
+    await reloadVouchersFromSupabase();
+  }
+
+  for (const item of orderData.items) {
+    const prod = products.find((p) => p.id === item.id);
+    const currentStock = Number(prod?.stock ?? 0);
+    const nextStock = Math.max(0, currentStock - Number(item.qty));
+    await sb
+      .from("tonkho")
+      .upsert({ ma_kho: "KHO01", ma_sp: item.id, so_luong_ton: nextStock });
+  }
+  await reloadProductsFromSupabase();
 
   state.appliedVoucher = null;
   state.voucherInput = "";
@@ -2047,6 +2091,30 @@ function cartCount() {
   return cartItems().reduce((sum, item) => sum + item.qty, 0);
 }
 
+function tryAddToCart(productId, addQty = 1) {
+  const product = products.find((p) => p.id === productId);
+  if (!product) return false;
+
+  const stock = Number(product.stock ?? 0);
+  if (stock <= 0) {
+    alert(`Sản phẩm "${product.name}" hiện đã hết hàng!`);
+    return false;
+  }
+
+  const currentInCart = state.cart.get(productId) || 0;
+  if (currentInCart + addQty > stock) {
+    alert(`"${product.name}" chỉ còn ${stock} sản phẩm trong kho.`);
+    if (stock > currentInCart) {
+      state.cart.set(productId, stock);
+      return true;
+    }
+    return false;
+  }
+
+  state.cart.set(productId, currentInCart + addQty);
+  return true;
+}
+
 function updateCartUI() {
   const count = cartCount();
   const badge = document.querySelector("#cartBadge");
@@ -2176,8 +2244,15 @@ document.body.addEventListener("click", async (event) => {
   if (action === "prev-slide") { state.slide = (state.slide - 1 + 3) % 3; render(); }
   if (action === "next-slide") { state.slide = (state.slide + 1) % 3; render(); }
   if (action === "toggle-wish") { state.wishlist.has(id) ? state.wishlist.delete(id) : state.wishlist.add(id); render(); }
-  if (action === "add-cart") { state.cart.set(id, (state.cart.get(id) || 0) + 1); updateCartUI(); }
-  if (action === "cart-plus") { state.cart.set(id, (state.cart.get(id) || 0) + 1); updateCartUI(); }
+  if (action === "add-cart") {
+    if (tryAddToCart(id, 1)) updateCartUI();
+  }
+  if (action === "cart-plus") {
+    if (tryAddToCart(id, 1)) {
+      updateCartUI();
+      if (state.route === "checkout") render();
+    }
+  }
   if (action === "cart-minus") {
     const next = (state.cart.get(id) || 0) - 1;
     next > 0 ? state.cart.set(id, next) : state.cart.delete(id);
@@ -2192,15 +2267,25 @@ document.body.addEventListener("click", async (event) => {
     if (state.route === "checkout") render();
   }
   if (action === "detail-minus") { state.detailQty = Math.max(1, state.detailQty - 1); render(); }
-  if (action === "detail-plus") { state.detailQty += 1; render(); }
+  if (action === "detail-plus") {
+    const currentId = state.route.split("/")[1];
+    const prod = products.find((p) => p.id === currentId);
+    const maxStock = Number(prod?.stock ?? 99);
+    if (state.detailQty < maxStock) {
+      state.detailQty += 1;
+      render();
+    } else {
+      alert(`Chỉ còn tối đa ${maxStock} sản phẩm trong kho.`);
+    }
+  }
   if (action === "detail-add-cart") {
-    state.cart.set(id, (state.cart.get(id) || 0) + state.detailQty);
-    updateCartUI();
+    if (tryAddToCart(id, state.detailQty)) updateCartUI();
   }
   if (action === "detail-buy-now") {
-    state.cart.set(id, (state.cart.get(id) || 0) + state.detailQty);
-    closeCart();
-    location.hash = "checkout";
+    if (tryAddToCart(id, state.detailQty)) {
+      closeCart();
+      location.hash = "checkout";
+    }
   }
   if (action === "checkout") { closeCart(); location.hash = "checkout"; }
   if (action === "view-cart") { closeCart(); location.hash = "shop"; }
@@ -2247,13 +2332,11 @@ document.body.addEventListener("click", async (event) => {
     const order = state.orders.find((o) => o.orderCode === code);
     if (order) {
       let addedCount = 0;
-      order.items.forEach((item) => {
-        const exists = products.some((p) => p.id === item.id);
-        if (exists) {
-          state.cart.set(item.id, (state.cart.get(item.id) || 0) + item.qty);
+      for (const item of order.items) {
+        if (tryAddToCart(item.id, item.qty)) {
           addedCount += item.qty;
         }
-      });
+      }
       if (addedCount > 0) {
         updateCartUI();
         openCart();
@@ -2275,8 +2358,12 @@ document.body.addEventListener("click", async (event) => {
     const code = target.dataset.code;
     const order = state.orders.find((o) => o.orderCode === code);
     if (order && order.status === "cancel_requested") {
+      const wasCancelled = order.status === "cancelled";
       order.status = "cancelled";
       await db.from("orders").update({ status: "cancelled" }).eq("order_code", code);
+      if (!wasCancelled) {
+        await restoreOrderStock(order);
+      }
       render();
     }
   }
@@ -2292,13 +2379,15 @@ document.body.addEventListener("click", async (event) => {
   }
 
   if (action === "place-order") {
-    const latestUser = state.users.find((u) => u.id === state.currentUser?.id);
-    if (latestUser?.locked) {
-      alert("Tài khoản của bạn đã bị khóa, không thể đặt hàng.");
-      state.currentUser = null;
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-      location.hash = "auth";
-      return;
+    await reloadProductsFromSupabase();
+    for (const [itemId, qty] of state.cart.entries()) {
+      const prod = products.find((p) => p.id === itemId);
+      if (!prod || Number(prod.stock ?? 0) < qty) {
+        alert(`Sản phẩm "${prod?.name || itemId}" không đủ số lượng trong kho (còn ${prod?.stock ?? 0}). Vui lòng cập nhật lại giỏ hàng!`);
+        updateCartUI();
+        render();
+        return;
+      }
     }
 
     const form = document.querySelector('[data-form="checkout"]');
@@ -2432,11 +2521,16 @@ document.body.addEventListener("change", async (event) => {
   if (target.dataset.action === "admin-status") {
     const order = state.orders.find((o) => o.orderCode === target.dataset.code);
     if (order) {
-      order.status = target.value;
-      if (order.payment === "bank" && ["baking", "shipping", "completed"].includes(target.value)) {
+      const prevStatus = order.status;
+      const nextStatus = target.value;
+      order.status = nextStatus;
+      if (order.payment === "bank" && ["baking", "shipping", "completed"].includes(nextStatus)) {
         order.isPaid = true;
       }
       await db.from("orders").update({ status: order.status, is_paid: order.isPaid }).eq("order_code", target.dataset.code);
+      if (nextStatus === "cancelled" && prevStatus !== "cancelled") {
+        await restoreOrderStock(order);
+      }
       render();
     }
   }
