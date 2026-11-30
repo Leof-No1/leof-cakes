@@ -476,7 +476,7 @@ function renderShop() {
       <span class="eyebrow">Thực đơn của chúng tôi</span>
       <h1>Các Loại Bánh</h1>
       <span class="gold-line"></span>
-      <p>Khám phá bộ sưu tập bánh ngọt đa dạng được làm thủ công mỗi ngày.</p>
+      <p>Khám phá bộ sưu tập bánh ngọt đa dạng.</p>
     </section>
     <section class="shop-layout">
       <aside class="shop-sidebar">
