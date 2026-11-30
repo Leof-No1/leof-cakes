@@ -104,6 +104,8 @@ const state = {
   voucherInput: "",
   voucherFeedback: "",
   allowAdminAccountView: false,
+  reviews: [],
+  reviewRating: 5,
 };
 
 const app = document.querySelector("#app");
@@ -204,6 +206,7 @@ async function syncFromDatabase() {
     }
 
     await reloadProductsFromSupabase();
+    await reloadReviewsFromSupabase();
     await reloadVouchersFromSupabase();
     await reloadArticlesFromSupabase();
     render();
@@ -255,6 +258,10 @@ function setRoute(route) {
   document.querySelectorAll(".main-nav a").forEach((link) => link.classList.toggle("active", link.dataset.route === activeRoute));
   render();
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (targetRoute.startsWith("product/")) {
+    state.detailQty = 1;
+    state.reviewRating = 5;
+  }
 }
 
 function productLabels(product) {
@@ -306,6 +313,11 @@ function renderProductDetail(id) {
   const sold = (product.reviews || 10) * 4 + 24;
   const hasSale = product.salePrice && product.salePrice < product.price;
   const isOut = Number(product.stock ?? 0) <= 0;
+  const productReviews = (state.reviews || []).filter((r) => r.ma_sp === product.id);
+  const avgRating = productReviews.length
+    ? (productReviews.reduce((sum, r) => sum + Number(r.so_sao), 0) / productReviews.length).toFixed(1)
+    : "5.0";
+  const selectedStar = Number(state.reviewRating || 5);
   
   return `
     <section class="product-detail">
@@ -320,7 +332,13 @@ function renderProductDetail(id) {
           <div class="detail-tags">${(product.tags || []).map((tag) => `<span class="detail-tag">${tag === "Nổi bật" ? "✦ " : "✨ "}${tag}</span>`).join("")}</div>
           <h1>${product.name}</h1>
           <p class="detail-weight">${product.weight || ""} · <strong>${isOut ? "Tạm hết hàng" : `Còn lại: ${product.stock} sản phẩm`}</strong></p>
-          <div class="detail-rating"><span class="stars">★★★★★</span><strong>4.8</strong><span>(${product.reviews || 0} đánh giá)</span><span>·</span><span>${sold} đã bán</span></div>
+          <div class="detail-rating">
+            <span class="stars">${"★".repeat(Math.round(Number(avgRating)))}${"☆".repeat(5 - Math.round(Number(avgRating)))}</span>
+            <strong>${avgRating}</strong>
+            <span>(${productReviews.length} đánh giá)</span>
+            <span>·</span>
+            <span>${sold} đã bán</span>
+          </div>
           <div class="detail-price">${hasSale
                                     ? `${formatPrice(product.salePrice)} <del style="color:var(--muted);font-size:20px;font-weight:400;margin-left:8px">${formatPrice(product.price)}</del>`
                                     : formatPrice(product.price)
@@ -361,19 +379,43 @@ function renderProductDetail(id) {
       </div>
       <section class="reviews-section">
         <h2>Đánh giá từ khách hàng</h2>
-        <div class="review-summary"><strong>4.8</strong><span class="stars">★★★★★</span><span>3 đánh giá</span></div>
-        <form class="review-form">
+        <div class="review-summary">
+          <strong>${avgRating}</strong>
+          <span class="stars">${"★".repeat(Math.round(Number(avgRating)))}${"☆".repeat(5 - Math.round(Number(avgRating)))}</span>
+          <span>${productReviews.length} đánh giá</span>
+        </div>
+
+        <form class="review-form" onsubmit="handleSubmitReview(event, '${product.id}')">
           <h3>Viết đánh giá</h3>
-          <label>Chấm sao <span class="stars big-stars">★★★★★</span></label>
-          <textarea placeholder="Chia sẻ trải nghiệm của bạn về sản phẩm này..."></textarea>
-          <button class="primary" type="button">Gửi đánh giá</button>
+          <label>Chấm sao 
+            <span class="stars big-stars" style="cursor:pointer; user-select:none;">
+              ${[1, 2, 3, 4, 5].map((star) => `
+                <span data-action="set-review-star" data-star="${star}" style="color:${star <= selectedStar ? "#c89d54" : "#d8cfc6"}">★</span>
+              `).join("")}
+            </span>
+          </label>
+          <textarea id="reviewContentInput" placeholder="${state.currentUser ? "Chia sẻ trải nghiệm của bạn về sản phẩm này..." : "Vui lòng đăng nhập để viết đánh giá..."}"></textarea>
+          <button class="primary" type="submit">Gửi đánh giá</button>
         </form>
+
         <div class="review-list">
-          ${[
-            ["Nguyễn Thị Lan", "10/6/2026", "Bánh tuyệt vời! Lớp kem mịn, hương thơm nhẹ, cả nhà đều khen ngợi."],
-            ["Trần Văn Minh", "8/6/2026", "Đúng chuẩn vị Pháp, không quá ngọt và đóng gói rất cẩn thận."],
-            ["Phạm Thu Hà", "5/6/2026", "Rất ngon và đẹp. Giao hàng nhanh. Sẽ tiếp tục ủng hộ LEOF Cakes!"],
-          ].map(([name, date, text]) => `<article class="review-item"><div><strong>${name}</strong><span class="stars">★★★★★</span></div><time>${date}</time><p>${text}</p></article>`).join("")}
+          ${!productReviews.length ? `
+            <p style="color:var(--muted);">Chưa có đánh giá nào cho sản phẩm này. Hãy là người đầu tiên nhận xét nhé!</p>
+          ` : productReviews.map((r) => `
+            <article class="review-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <strong>${r.ten_nguoi_dung}</strong>
+                  <span class="stars">${"★".repeat(r.so_sao)}${"☆".repeat(5 - r.so_sao)}</span>
+                </div>
+                ${state.currentUser?.role === "admin"
+                  ? `<button type="button" class="btn-danger-outline" style="padding:4px 10px; font-size:12px;" onclick="handleDeleteReview('${r.ma_dg}')">Xóa</button>`
+                  : ""}
+              </div>
+              <time>${r.ngay_tao ? new Date(r.ngay_tao).toLocaleDateString("vi-VN") : "Hôm nay"}</time>
+              <p>${r.noi_dung}</p>
+            </article>
+          `).join("")}
         </div>
       </section>
       <section class="related-products">
@@ -1058,29 +1100,75 @@ async function reloadVouchersFromSupabase() {
   }
 }
 
-async function reloadArticlesFromSupabase() {
+async function reloadReviewsFromSupabase() {
   try {
     const { data, error } = await sb
-      .from("baiviet")
+      .from("danhgia")
       .select("*")
-      .order("ngay_dang", { ascending: false });
+      .order("ngay_tao", { ascending: false });
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      const mapped = data.map((bv) => ({
-        id: bv.ma_bv,
-        category: bv.danh_muc || "Tin tức",
-        title: bv.tieu_de,
-        excerpt: bv.tom_tat || "",
-        body: bv.noi_dung || "",
-        image: bv.anh_bv || IMAGE,
-        createdAt: bv.ngay_dang ? new Date(bv.ngay_dang).toLocaleDateString("vi-VN") : "26/06/2026",
-      }));
-      articles.length = 0;
-      articles.push(...mapped);
+    if (!error && Array.isArray(data)) {
+      state.reviews = data;
+
+      // Tự động cập nhật điểm sao trung bình & tổng lượt đánh giá lên từng sản phẩm
+      products.forEach((p) => {
+        const prodReviews = data.filter((r) => r.ma_sp === p.id);
+        p.reviews = prodReviews.length;
+        p.rating = prodReviews.length
+          ? Math.round(prodReviews.reduce((s, r) => s + Number(r.so_sao), 0) / prodReviews.length)
+          : 5;
+      });
     }
   } catch (err) {
-    console.error("Lỗi tải danh sách bài viết:", err);
+    console.error("Lỗi tải đánh giá:", err);
   }
+}
+
+async function handleSubmitReview(e, productId) {
+  e.preventDefault();
+  if (!state.currentUser) {
+    alert("Vui lòng đăng nhập để gửi đánh giá sản phẩm!");
+    location.hash = "auth";
+    return;
+  }
+
+  const textarea = document.getElementById("reviewContentInput");
+  const noi_dung = textarea ? textarea.value.trim() : "";
+  if (!noi_dung) {
+    alert("Vui lòng nhập nội dung đánh giá của bạn.");
+    return;
+  }
+
+  const so_sao = Number(state.reviewRating || 5);
+  const payload = {
+    ma_dg: "DG_" + Date.now(),
+    ma_sp: productId,
+    user_id: state.currentUser.id,
+    ten_nguoi_dung: state.currentUser.name,
+    so_sao,
+    noi_dung,
+  };
+
+  const { error } = await sb.from("danhgia").insert([payload]);
+  if (error) {
+    alert("Không thể gửi đánh giá: " + error.message);
+    return;
+  }
+
+  state.reviewRating = 5;
+  await reloadReviewsFromSupabase();
+  render();
+}
+
+async function handleDeleteReview(ma_dg) {
+  if (!confirm("Bạn có chắc muốn xóa đánh giá này không?")) return;
+  const { error } = await sb.from("danhgia").delete().eq("ma_dg", ma_dg);
+  if (error) {
+    alert("Lỗi xóa đánh giá: " + error.message);
+    return;
+  }
+  await reloadReviewsFromSupabase();
+  render();
 }
 
 function toLocalDateInput(dateInput) {
@@ -2228,7 +2316,10 @@ document.body.addEventListener("click", async (event) => {
   const action = target.dataset.action;
   const id = target.dataset.id;
 
-  
+  if (action === "set-review-star") {
+    state.reviewRating = Number(target.dataset.star) || 5;
+    render();
+  }
   if (action === "go-shop") location.hash = "shop";
   if (action === "go-account") {
     if (!state.currentUser) location.hash = "auth";
